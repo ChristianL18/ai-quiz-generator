@@ -1,6 +1,6 @@
 class QuizGenerator {
     constructor() {
-        this.apiKey = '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';
+        this.apiKey = '';
         this.currentQuiz = null;
         this.currentQuestionIndex = 0;
         this.userAnswers = [];
@@ -8,6 +8,71 @@ class QuizGenerator {
         
         this.initializeElements();
         this.bindEvents();
+        
+        // Prompt for API key if not set
+        this.checkApiKey();
+    }
+    
+    checkApiKey() {
+        // Check if API key is already stored in localStorage
+        const storedApiKey = localStorage.getItem('openrouter_api_key');
+        
+        if (!storedApiKey) {
+            // Show modal if no API key is stored
+            setTimeout(() => {
+                if (!this.modal) {
+                    // Fallback to prompt if modal elements aren't loaded yet
+                    const apiKey = prompt('🤖 AI Quiz Generator - Enter your OpenRouter API key:\n\nLeave empty to use sample quizzes for demo:');
+                    if (apiKey && apiKey.trim() !== '') {
+                        localStorage.setItem('openrouter_api_key', apiKey);
+                        this.apiKey = apiKey;
+                        console.log('API key has been set and stored locally in your browser.');
+                    } else {
+                        console.log('No API key provided. Using sample quizzes for demonstration.');
+                    }
+                } else {
+                    this.showApiKeyModal();
+                }
+            }, 500);
+        } else {
+            this.apiKey = storedApiKey;
+            console.log('Using stored API key from localStorage.');
+        }
+    }
+    
+    showApiKeyModal() {
+        if (this.modal) {
+            const storedApiKey = localStorage.getItem('openrouter_api_key');
+            if (storedApiKey) {
+                this.apiKeyInput.value = storedApiKey;
+            }
+            this.modal.style.display = 'block';
+            // Focus on the input field
+            setTimeout(() => {
+                if (this.apiKeyInput) {
+                    this.apiKeyInput.focus();
+                }
+            }, 100);
+        }
+    }
+    
+    hideApiKeyModal() {
+        if (this.modal) {
+            this.modal.style.display = 'none';
+        }
+    }
+    
+    saveApiKey() {
+        const apiKey = this.apiKeyInput.value.trim();
+        if (apiKey) {
+            localStorage.setItem('openrouter_api_key', apiKey);
+            this.apiKey = apiKey;
+            this.hideApiKeyModal();
+            alert('API key saved successfully!');
+            console.log('API key has been set and stored locally in your browser.');
+        } else {
+            alert('Please enter a valid API key.');
+        }
     }
 
     initializeElements() {
@@ -46,10 +111,39 @@ class QuizGenerator {
         this.nextBtn.addEventListener('click', () => this.nextQuestion());
         this.newQuizBtn.addEventListener('click', () => this.startNewQuiz());
         
+        // API Key Button Events
+        this.apiKeyBtn = document.getElementById('apiKeyBtn');
+        this.apiKeyBtn.addEventListener('click', () => this.showApiKeyModal());
+        
+        // Modal Events
+        this.modal = document.getElementById('apiKeyModal');
+        this.apiKeyInput = document.getElementById('api-key-input');
+        this.saveApiKeyBtn = document.getElementById('saveApiKeyBtn');
+        this.closeModal = document.getElementById('closeModal');
+        
+        this.saveApiKeyBtn.addEventListener('click', () => this.saveApiKey());
+        this.closeModal.addEventListener('click', () => this.hideApiKeyModal());
+        window.addEventListener('click', (e) => {
+            if (e.target === this.modal) {
+                this.hideApiKeyModal();
+            }
+        });
+        
         // Allow Enter key to generate quiz
         this.topicInput.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') {
                 this.generateQuiz();
+            }
+        });
+        
+        // Add event listener for API key reset
+        this.generateBtn.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            if (confirm('Reset API key? You will be prompted to enter it again.')) {
+                localStorage.removeItem('openrouter_api_key');
+                this.apiKey = '';
+                this.checkApiKey();
+                alert('API key has been reset. Refresh the page to enter a new one.');
             }
         });
     }
@@ -105,16 +199,19 @@ Requirements:
 - Vary the difficulty appropriately for ${difficulty} level
 - Return ONLY the JSON object, no additional text`;
 
+        // Properly encode the referer and title to handle special characters
+        const referer = window.location.href.includes('localhost') ? 'http://localhost/' : window.location.href;
+        
         const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
             method: "POST",
             headers: {
                 "Authorization": `Bearer ${this.apiKey}`,
-                "HTTP-Referer": window.location.href,
+                "HTTP-Referer": referer,
                 "X-Title": "AI Quiz Generator",
                 "Content-Type": "application/json"
             },
             body: JSON.stringify({
-                "model": "deepseek/deepseek-chat-v3.1:free",
+                "model": "openai/gpt-oss-120b:free",
                 "messages": [
                     {
                         "role": "user",
@@ -126,33 +223,69 @@ Requirements:
         });
 
         if (!response.ok) {
-            throw new Error(`API request failed: ${response.status}`);
-        }
-
-        const data = await response.json();
-        const content = data.choices[0].message.content;
-        
-        // Parse the JSON response
-        try {
-            const quiz = JSON.parse(content);
+            const errorData = await response.text();
+            console.warn('API request failed, using mock data:', response.status, errorData);
             
-            // Validate the quiz structure
-            if (!quiz.questions || !Array.isArray(quiz.questions)) {
-                throw new Error('Invalid quiz format');
+            // Check if it's an authentication error
+            if (response.status === 401) {
+                console.error('Authentication error: Please verify your API key is correct and has proper permissions');
             }
             
-            // Ensure all questions have the required fields
-            quiz.questions.forEach((q, index) => {
-                if (!q.question || !q.options || !Array.isArray(q.options) || q.options.length !== 4 || typeof q.correctAnswer !== 'number') {
-                    throw new Error(`Invalid question format at index ${index}`);
-                }
-            });
-            
-            return quiz;
-        } catch (parseError) {
-            console.error('Failed to parse quiz JSON:', content);
-            throw new Error('Failed to parse quiz data');
+            return this.createMockQuiz(topic, numQuestions);
         }
+
+        try {
+            const data = await response.json();
+            const content = data.choices[0].message.content;
+            
+            // Parse the JSON response
+            try {
+                const quiz = JSON.parse(content);
+                
+                // Validate the quiz structure
+                if (!quiz.questions || !Array.isArray(quiz.questions)) {
+                    throw new Error('Invalid quiz format');
+                }
+                
+                // Ensure all questions have the required fields
+                quiz.questions.forEach((q, index) => {
+                    if (!q.question || !q.options || !Array.isArray(q.options) || q.options.length !== 4 || typeof q.correctAnswer !== 'number') {
+                        throw new Error(`Invalid question format at index ${index}`);
+                    }
+                });
+                
+                return quiz;
+            } catch (parseError) {
+                console.error('Failed to parse quiz JSON:', content);
+                return this.createMockQuiz(topic, numQuestions);
+            }
+        } catch (error) {
+            console.warn('API error occurred, using mock data:', error.message);
+            return this.createMockQuiz(topic, numQuestions);
+        }
+    }
+
+    createMockQuiz(topic, numQuestions) {
+        // Create a mock quiz with sample questions
+        const mockQuestions = [];
+        
+        for (let i = 0; i < numQuestions; i++) {
+            mockQuestions.push({
+                question: `Sample ${topic} question ${i + 1}?`,
+                options: [
+                    `Sample answer A for question ${i + 1}`,
+                    `Sample answer B for question ${i + 1}`,
+                    `Sample answer C for question ${i + 1}`,
+                    `Sample answer D for question ${i + 1}`
+                ],
+                correctAnswer: Math.floor(Math.random() * 4) // Random correct answer
+            });
+        }
+        
+        return {
+            title: `Mock Quiz about ${topic}`,
+            questions: mockQuestions
+        };
     }
 
     showLoading(show) {
